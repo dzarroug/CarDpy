@@ -332,6 +332,8 @@ def process(study_root, config, save=True, *, input_data=None, stop_after_dti=Fa
             ml_model_path=r.get("ml_model_path"),
             ml_threshold=r.get("ml_threshold"),
             ml_input=m,
+            crop_mode=r.get("crop", "manual"),
+            crop_weights_dir=config.get("segmentation", {}).get("weights_dir"),
             replacement_method=replacement_method,
             all_rejected=replacement_options.get('all_rejected', 'first_valid'),
             replacement_seed=replacement_options.get('seed'),

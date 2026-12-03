@@ -30,6 +30,26 @@ def _fit(img, size=SIZE):
     out[oy:oy + crop.shape[0], ox:ox + crop.shape[1]] = crop
     return out
 
+def heart_window(img, box, size=SIZE, margin=1.25):
+    """Square window around a heart crop box, resized to size x size.
+
+    box = (x_start, x_end, y_start, y_end) as IntERACT/auto_crop_box return it
+    (x = column, y = row, exclusive ends). The window is the box's longer side
+    times margin, centered on the box; parts outside the image are zero.
+    """
+    from skimage.transform import resize
+    x0, x1, y0, y1 = (float(v) for v in box)
+    side = max(int(round(max(x1 - x0, y1 - y0) * margin)), 1)
+    r0 = int(round((y0 + y1) / 2 - side / 2))
+    c0 = int(round((x0 + x1) / 2 - side / 2))
+    window = np.zeros((side, side), dtype=np.float32)
+    h, w = img.shape
+    rs, re = max(r0, 0), min(r0 + side, h)
+    cs, ce = max(c0, 0), min(c0 + side, w)
+    if rs < re and cs < ce:
+        window[rs - r0:re - r0, cs - c0:ce - c0] = img[rs:re, cs:ce]
+    return resize(window, (size, size), order=1, preserve_range=True,
+                  anti_aliasing=False).astype(np.float32)
 
 def _direction_ids(bvals, bvecs, decimals=4):
     """Group stacked volumes by unique (bval, bvec), in order of first appearance
@@ -43,8 +63,10 @@ def _direction_ids(bvals, bvecs, decimals=4):
     return np.array(ids)
 
 
-def prepare_inputs(stacked, bvals, bvecs):
-    """Magnitude stacked data [rows, cols, slices, vols] -> float32 [slices, vols, 3, 128, 128]."""
+def prepare_inputs(stacked, bvals, bvecs, boxes=None, margin=None):
+    """Magnitude stacked data [rows, cols, slices, vols] -> float32 [slices, vols, 3, 128, 128].
+    boxes ([x_start, x_end, y_start, y_end], per-slice lists) + margin: heart-crop input;
+    otherwise the original center fit."""
     U = np.abs(np.asarray(stacked)).astype(np.float32)
     bvals = np.asarray(bvals, dtype=float).ravel()
     bvecs = np.asarray(bvecs, dtype=float)
@@ -54,6 +76,11 @@ def prepare_inputs(stacked, bvals, bvecs):
     _, _, n_slices, n_vols = U.shape
     out = np.zeros((n_slices, n_vols, 3, SIZE, SIZE), dtype=np.float32)
     for s in range(n_slices):
+        if boxes is not None and margin:
+            box = [c[s] for c in boxes]
+            fit = lambda image: heart_window(image, box, margin=margin)
+        else:
+            fit = _fit
         shell_med = {}
         for d in np.unique(direction):
             vols = np.flatnonzero(direction == d)
@@ -63,9 +90,9 @@ def prepare_inputs(stacked, bvals, bvecs):
                 shell_med[b] = np.median(U[:, :, s, shell_vols], axis=2)
             med = np.median(U[:, :, s, vols], axis=2)
             scale = max(float(np.percentile(med, 99)), 1e-6)
-            med_f, shell_f = _fit(med / scale), _fit(shell_med[b] / scale)
+            med_f, shell_f = fit(med / scale), fit(shell_med[b] / scale)
             for v in vols:
-                out[s, v, 0] = _fit(U[:, :, s, v] / scale)
+                out[s, v, 0] = fit(U[:, :, s, v] / scale)
                 out[s, v, 1] = med_f
                 out[s, v, 2] = shell_f
     return out.astype(np.float16).astype(np.float32)   # training data was stored as float16
@@ -95,7 +122,7 @@ def _build_model(in_ch, widths=(16, 32, 64, 128), dropout=0.3):
 
 
 def ml_keep_matrix(stacked, bvals, bvecs, model_path=None, threshold=None,
-                   batch_size=64, save_dir=None):
+                   batch_size=64, save_dir=None, boxes=None):
     """
     Returns (keep [slices, vols] uint8, probs [slices, vols] float32).
     threshold=None uses the threshold saved in the checkpoint (chosen on validation).
@@ -118,8 +145,11 @@ def ml_keep_matrix(stacked, bvals, bvecs, model_path=None, threshold=None,
     model.eval()
     thr = float(ck['threshold'] if threshold is None else threshold)
     crop = (ck.get('args') or {}).get('crop')
+    margin = (ck.get('args') or {}).get('box_margin')
+    if margin and boxes is None:
+        raise ValueError('This ML rejection model was trained on heart crops; pass the crop boxes.')
 
-    X = prepare_inputs(stacked, bvals, bvecs)
+    X = prepare_inputs(stacked, bvals, bvecs, boxes=boxes, margin=margin)
     n_slices, n_vols = X.shape[:2]
     X = X.reshape(n_slices * n_vols, *X.shape[2:])[:, :in_ch]
     if crop:
@@ -133,8 +163,9 @@ def ml_keep_matrix(stacked, bvals, bvecs, model_path=None, threshold=None,
     probs = np.concatenate(probs).reshape(n_slices, n_vols).astype(np.float32)
     keep = (probs < thr).astype(np.uint8)
 
-    print('ML rejection: model %s | threshold %.2f | crop %s | rejected %i / %i images'
-          % (os.path.basename(model_path), thr, crop, int((keep == 0).sum()), keep.size))
+    print('ML rejection: model %s | threshold %.2f | crop %s | heart crop %s | rejected %i / %i images'
+          % (os.path.basename(model_path), thr, crop, 'x%.2f' % margin if margin else 'off',
+             int((keep == 0).sum()), keep.size))
     if save_dir:
         os.makedirs(save_dir, exist_ok=True)
         np.save(os.path.join(save_dir, 'ML_Rejection_Probabilities.npy'), probs)

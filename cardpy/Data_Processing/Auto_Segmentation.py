@@ -135,3 +135,83 @@ def auto_segment(avg_dwi, md, weights_dir=None, work_dir=None, case='CarDpy'):
     finally:
         if temporary is not None:
             temporary.cleanup()
+
+def _repo_box_to_cardpy(box, shape):
+    """YOLO/repo box (row_min, row_max, col_min, col_max) -> CarDpy (x_start, x_end, y_start, y_end),
+    x = column, y = row, exclusive ends, clipped to the image (squaring can run past the edge)."""
+    rows, cols = shape
+    r0, r1, c0, c1 = (int(v) for v in box[:4])
+    return (max(0, c0), min(cols, c1), max(0, r0), min(rows, r1))
+
+
+def crop_image(stacked, bvals):
+    """Image the crop detector sees for each slice: mean |signal| over the diffusion-weighted
+    volumes (b > min b), [rows, cols, slices]. Mirrors the averaged DWI auto_segment uses."""
+    stacked = np.abs(np.asarray(stacked))
+    bvals = np.asarray(bvals, dtype=float).ravel()
+    diffusion = bvals > bvals.min()
+    if not diffusion.any():           # b0-only input: fall back to all volumes
+        diffusion[:] = True
+    return np.nanmean(stacked[..., diffusion], axis=3)
+
+
+def auto_crop_box(stacked, bvals, weights_dir=None, work_dir=None, conf=0.25, case='CarDpy'):
+    """
+    YOLO heart crop (stage 1 of Sascha's pipeline) on stacked data [rows, cols, slices, vols].
+
+    Returns (coordinates, detected):
+      coordinates : [x_start, x_end, y_start, y_end], each a per-slice list -- the same format
+                    IntERACT returns (x = column, y = row, exclusive ends)
+      detected    : per-slice bool; slices with no detection get the full image
+    Only yolo/crop.pt is downloaded if the weights folder is missing it.
+    """
+    import json
+    import nibabel as nib
+    from cardpy.Data_Processing.nnunet_cdti import deployable as deploy
+
+    weights = weights_dir or os.environ.get('CARDPY_AUTOSEG_WEIGHTS') or DEFAULT_WEIGHTS
+    weights = os.path.abspath(os.path.expanduser(os.fspath(weights)))
+    if not deploy._crop_weights_present(weights):
+        print('Downloading the heart-crop model into %s' % weights)
+        try:
+            deploy.download_crop_weights(weights)
+        except Exception as error:
+            raise RuntimeError('Could not download weights from huggingface.co/%s. Request access on '
+                               'that page, then run `hf auth login`.' % deploy.HF_REPO) from error
+
+    image = crop_image(stacked, bvals)
+    rows, cols, n_slices = image.shape
+    temporary = tempfile.TemporaryDirectory() if work_dir is None else None
+    root = temporary.name if temporary is not None else work_dir
+    in_dir, out_dir = os.path.join(root, 'crop_input'), os.path.join(root, 'crop_output')
+    for folder in (in_dir, out_dir):
+        shutil.rmtree(folder, ignore_errors=True)
+        os.makedirs(folder)
+    try:
+        for slc in range(n_slices):
+            array = np.nan_to_num(image[:, :, slc], nan=0.0, posinf=0.0, neginf=0.0)
+            nib.save(nib.Nifti1Image(array.astype(np.float32), np.eye(4)),
+                     os.path.join(in_dir, '%s_slice%02d_0000.nii.gz' % (case, slc + 1)))
+        # separate process for the same OpenMP reason as auto_segment
+        command = [sys.executable, '-m', 'cardpy.Data_Processing.nnunet_cdti.deployable', '--crop-only',
+                   '--input', in_dir, '--output', out_dir, '--weights', weights, '--conf', str(conf)]
+        if subprocess.run(command).returncode != 0:
+            raise RuntimeError('Auto crop subprocess failed (see output above).')
+        with open(os.path.join(out_dir, 'crop_boxes.json')) as f:
+            boxes = json.load(f)
+    finally:
+        if temporary is not None:
+            temporary.cleanup()
+
+    coordinates, detected = [[], [], [], []], []
+    for slc in range(n_slices):
+        box = boxes.get('%s_slice%02d' % (case, slc + 1))
+        detected.append(box is not None)
+        if box is None:
+            print('Auto crop: no heart detected on slice %d; using the full image.' % (slc + 1))
+            values = (0, cols, 0, rows)
+        else:
+            values = _repo_box_to_cardpy(box, (rows, cols))
+        for i, v in enumerate(values):
+            coordinates[i].append(int(v))
+    return coordinates, detected

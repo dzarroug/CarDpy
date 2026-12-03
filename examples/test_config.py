@@ -9,6 +9,7 @@ config["gui"]["version"] = "v2"
 config["segmentation"]["mode"] = "manual"
 # config["segmentation"]["review"] = True
 config["rejection"]["mode"] = "algorithm"
+config["rejection"]["crop"] = "auto_review"
 # config["rejection"]["ml_model_path"] = None # should use the bundled model
 
 results = process("/Users/dahniazarroug/Desktop/ISMRM abstract info/Dahnia/V001", config)

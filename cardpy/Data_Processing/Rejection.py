@@ -55,8 +55,23 @@ def _apply_sorted_keep(matrix, keep, bvals=None, bvecs=None):
                 accepted[:, :, slc, dif, avg] = np.nan
     return accepted
 
+def _heart_crop(images, bvals, organ, gui_version, crop_mode='manual', weights_dir=None):
+    """Heart crop per slice as [x_start, x_end, y_start, y_end] (IntERACT format).
+    manual: draw in IntERACT | auto: YOLO box, no GUI | auto_review: YOLO box prefilled in IntERACT."""
+    from cardpy.GUI_Tools.IntERACT import INTERACT_GUI
+    if crop_mode not in ('manual', 'auto', 'auto_review'):
+        raise ValueError("rejection crop must be 'manual', 'auto', or 'auto_review'.")
+    if crop_mode == 'manual':
+        return INTERACT_GUI(images, organ, gui_version=gui_version)
+    if crop_mode == 'auto_review' and gui_version != 'v2':
+        raise ValueError("rejection crop 'auto_review' requires gui.version='v2'.")
+    from cardpy.Data_Processing.Auto_Segmentation import auto_crop_box
+    coordinates, _ = auto_crop_box(images, bvals, weights_dir=weights_dir)
+    if crop_mode == 'auto_review':
+        coordinates = INTERACT_GUI(images, organ, gui_version=gui_version, initial_coordinates=coordinates)
+    return coordinates
 
-def _shot_rejection(original_matrix, original_bvals, original_bvecs, NRMSE_threshold = 0.75, NSSIM_threshold = 0.75, zoom = 'ON',IntERACT_zoom = 'ON', organ = 'Heart', operation_type = 'Magnitude', diagnostics_path = None, gui_version = 'v2', save_diagnostics = True, manual_review = False, saved_configuration_mode = "off", rejection_mode = 'algorithm', ml_model_path = None, ml_threshold = None, ml_input = None):
+def _shot_rejection(original_matrix, original_bvals, original_bvecs, NRMSE_threshold = 0.75, NSSIM_threshold = 0.75, zoom = 'ON',IntERACT_zoom = 'ON', organ = 'Heart', operation_type = 'Magnitude', diagnostics_path = None, gui_version = 'v2', save_diagnostics = True, manual_review = False, saved_configuration_mode = "off", rejection_mode = 'algorithm', ml_model_path = None, ml_threshold = None, ml_input = None, crop_mode = 'manual', crop_weights_dir = None):
     """
     ########## Definition Inputs ##################################################################################################################
     original_matrix       : Sorted diffusion data (5D).
@@ -218,12 +233,16 @@ def _shot_rejection(original_matrix, original_bvals, original_bvecs, NRMSE_thres
         Slice_Crop_Coordinates = [[0] * n_slc, [n_cols] * n_slc, [0] * n_slc, [n_rows] * n_slc]
         if rejection_mode == 'ml':
             from cardpy.Data_Processing.ML_Rejection import ml_keep_matrix
+            if zoom == 'ON':   # heart crop: input to heart-crop models, reused for contouring
+                Slice_Crop_Coordinates = _heart_crop(original_matrix_stacked, original_bvals_stacked, organ,
+                                                     gui_version, crop_mode, crop_weights_dir)
             ml_source = temporary_matrix
             if ml_input is not None:   # unregistered images, matching training data
                 ml_source = np.abs(sorted2stacked(ml_input, original_bvals, original_bvecs)[0])
             automatic_keep, _ = ml_keep_matrix(ml_source, original_bvals_stacked, original_bvecs_stacked,
                                                model_path=ml_model_path, threshold=ml_threshold,
-                                               save_dir=_diag_dir if save_diagnostics else None)
+                                               save_dir=_diag_dir if save_diagnostics else None,
+                                               boxes=Slice_Crop_Coordinates)
         else:   # manual: every image starts as KEEP, user decides
             automatic_keep = np.ones((n_slc, n_vol), dtype=np.uint8)
         keep_matrix_stacked = automatic_keep.copy()
@@ -245,10 +264,10 @@ def _shot_rejection(original_matrix, original_bvals, original_bvecs, NRMSE_thres
     slices                 = original_matrix_stacked.shape[2]                                                                      #
     Slice_Crop_Coordinates = []                                                                                             #
     if zoom == 'ON':                                                                                                               #
-        if IntERACT_zoom == 'ON':
-            [x_start, x_end, y_start, y_end] = INTERACT_GUI(original_matrix_stacked, organ, gui_version=gui_version)
-            Slice_Crop_Coordinates = [x_start, x_end, y_start, y_end]
-        if IntERACT_zoom == 'OFF':
+        if IntERACT_zoom == 'ON' or crop_mode != 'manual':
+            Slice_Crop_Coordinates = _heart_crop(original_matrix_stacked, original_bvals_stacked, organ,
+                                                 gui_version, crop_mode, crop_weights_dir)
+        elif IntERACT_zoom == 'OFF':
             print('Interact is off')
             x_start = []                                                                                                                   #
             x_end   = []                                                                                                                   #

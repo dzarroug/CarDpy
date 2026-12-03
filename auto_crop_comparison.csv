@@ -1,0 +1,4 @@
+dataset,slice,detected,manual,auto,iou,manual_covered,area_ratio
+/Users/dahniazarroug/Desktop/ISMRM abstract info/Dahnia/V000/CarDpy_Output,0,True,"[50, 86, 49, 83]","[31, 85, 36, 90]",0.4033898305084746,0.9722222222222222,2.3823529411764706
+/Users/dahniazarroug/Desktop/ISMRM abstract info/Dahnia/V001/CarDpy_Output,0,True,"[31, 87, 41, 84]","[35, 84, 38, 87]",0.7797927461139896,0.875,0.997093023255814
+/Users/dahniazarroug/Desktop/ISMRM abstract info/Dahnia/V002/CarDpy_Output,0,True,"[39, 82, 43, 77]","[40, 80, 40, 80]",0.799059929494712,0.9302325581395349,1.094391244870041

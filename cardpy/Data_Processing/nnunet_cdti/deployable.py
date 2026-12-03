@@ -131,6 +131,38 @@ def download_weights(weights_dir=WEIGHTS_DIR, repo_id=HF_REPO):
     snapshot_download(repo_id, local_dir=weights_dir)
     print('weights ready in', weights_dir)
 
+def download_crop_weights(weights_dir=WEIGHTS_DIR, repo_id=HF_REPO):
+    """Fetch only the YOLO crop model (yolo/crop.pt), not the ~4 GB nnUNet ensemble."""
+    from huggingface_hub import hf_hub_download
+    hf_hub_download(repo_id, 'yolo/crop.pt', local_dir=weights_dir)
+    print('crop weights ready in', weights_dir)
+
+
+def _crop_weights_present(weights_dir=WEIGHTS_DIR):
+    return os.path.exists(weight_paths(weights_dir)[0])
+
+
+def crop_folder(in_dir, out_json, crop_yolo=CROP_YOLO, conf=0.25):
+    """Stage 1 only: YOLO heart box for every <case>_0000.nii.gz in in_dir.
+
+    Writes {case: [row_min, row_max, col_min, col_max] or null} to out_json
+    (repo convention, exclusive max, squared exactly as in predict_folder).
+    """
+    import json
+    from . import yolo_pipeline as yp
+    model = yp.load_model(crop_yolo)
+    boxes = {}
+    for path in sorted(glob.glob(os.path.join(in_dir, '*_0000.nii.gz'))):
+        case = os.path.basename(path)[:-12]
+        dwi = nib.load(path).get_fdata().squeeze()
+        box = yp.detect_crop_box(model, dwi, conf=conf)
+        boxes[case] = None if box is None else [int(v) for v in box[:4]]
+        if box is None:
+            print(f'  no heart crop detected for {case}')
+    with open(out_json, 'w') as f:
+        json.dump(boxes, f, indent=2)
+    print(f'crop boxes for {len(boxes)} cases -> {out_json}')
+    return boxes
 
 def _weights_present(weights_dir=WEIGHTS_DIR):
     crop, ip, lv = weight_paths(weights_dir)
@@ -282,16 +314,27 @@ def main():
     ap.add_argument('--weights', default=None,
                     help='folder with the downloaded weights (Hugging Face layout); '
                          'omit to auto-download into ./deployable_weights/')
+    ap.add_argument('--crop-only', action='store_true',
+                    help='only run the YOLO heart crop; writes <output>/crop_boxes.json')
+    ap.add_argument('--conf', type=float, default=0.25, help='crop detection confidence (--crop-only)')
     args = ap.parse_args()
+    weights = args.weights or WEIGHTS_DIR
+    if args.crop_only:
+        if not _crop_weights_present(weights):
+            if args.weights is not None:
+                raise SystemExit(f'crop weights not found: {weight_paths(weights)[0]}')
+            download_crop_weights(weights)
+        os.makedirs(args.output, exist_ok=True)
+        crop_folder(args.input, os.path.join(args.output, 'crop_boxes.json'),
+                    crop_yolo=weight_paths(weights)[0], conf=args.conf)
+        return
     if args.weights is None:
-        args.weights = WEIGHTS_DIR
         if not _weights_present(WEIGHTS_DIR):
             download_weights(WEIGHTS_DIR)        # first run: fetch the weights (~4 GB)
     elif not _weights_present(args.weights):
         raise SystemExit(f'weights not found in {args.weights} -- expected yolo/crop.pt, yolo/rvip.pt and '
                          f'nnUNet_results/Dataset310_*/.../fold_0..4 (see README)')
-    CardiacPipeline(weights_dir=args.weights).predict_folder(args.input, args.output)
-
+    CardiacPipeline(weights_dir=weights).predict_folder(args.input, args.output)
 
 if __name__ == '__main__':
     main()

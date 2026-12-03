@@ -5,6 +5,7 @@ Small CNN that classifies each image accept (0) / reject (1).
   python ml_rejection/train.py              # train, pick best epoch + threshold on VAL
   python ml_rejection/train.py --crop 64    # same, on a centered 64x64 window around the heart
   python ml_rejection/train.py --test       # evaluate the saved model on TEST (run once, at the end)
+  python ml_rejection/train.py --cache ml_rejection/cache_heart --crop 112 --jitter 16 --name heart.    # heart-crop cache (build_cache --boxes auto), box jitter
 Each run saves to models/<run name>/ (default: full or crop64), so runs don't overwrite each other.
 
 Design (kept deliberately simple and defensible):
@@ -17,6 +18,7 @@ Design (kept deliberately simple and defensible):
 Outputs (ml_rejection/models/, gitignored): best.pt (weights + threshold), history.csv
 """
 import argparse
+from dataset import CACHE, get_loaders
 import os
 import time
 
@@ -87,11 +89,17 @@ def run_dir(args):
     name = args.name or (f"crop{args.crop}" if args.crop else "full")
     return os.path.join(MODELS, name)
 
+def cache_margin(cache):
+    """box_margin the cache was built with (None = original center fit)."""
+    path = os.path.join(cache, "info.json")
+    return json.load(open(path)).get("box_margin") if os.path.exists(path) else None
 
 def train(args):
     torch.manual_seed(args.seed); np.random.seed(args.seed)
     dev = device()
-    train_dl, val_dl, _, pos_weight = get_loaders(batch_size=args.batch_size, crop=args.crop)
+    args.box_margin = cache_margin(args.cache)     # saved in best.pt; ML_Rejection reads it
+    train_dl, val_dl, _, pos_weight = get_loaders(batch_size=args.batch_size, cache=args.cache,
+                                                  crop=args.crop, jitter=args.jitter)
     model = RejectionCNN(in_ch=train_dl.dataset.X.shape[1]).to(dev)
     loss_fn = nn.BCEWithLogitsLoss(pos_weight=pos_weight.to(dev))
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
@@ -147,7 +155,8 @@ def test(args):
     out = run_dir(args)
     ck = torch.load(os.path.join(out, "best.pt"), map_location="cpu", weights_only=False)
     crop = ck["args"].get("crop")
-    _, _, test_dl, _ = get_loaders(batch_size=args.batch_size, crop=crop)
+    cache = ck["args"].get("cache", args.cache)
+    _, _, test_dl, _ = get_loaders(batch_size=args.batch_size, cache=cache, crop=crop)
     model = RejectionCNN(in_ch=test_dl.dataset.X.shape[1]).to(dev); model.load_state_dict(ck["state_dict"])
     p, y = predict(model, test_dl, dev)
     m = metrics_at(p, y, ck["threshold"])
@@ -167,6 +176,8 @@ if __name__ == "__main__":
     ap.add_argument("--patience", type=int, default=5)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--crop", type=int, default=None, help="centered crop size, e.g. 64")
+    ap.add_argument("--cache", default=CACHE, help="cache folder from build_cache.py")
+    ap.add_argument("--jitter", type=int, default=0, help="random window size/shift in pixels (needs --crop)")
     ap.add_argument("--name", default=None, help="run folder name under models/")
     ap.add_argument("--test", action="store_true")
     args = ap.parse_args()
