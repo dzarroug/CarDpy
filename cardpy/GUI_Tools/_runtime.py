@@ -4,8 +4,6 @@ macOS application events retain interpreter pointers. Destroy child windows,
 not the interpreter, between tools or notebook runs.
 """
 import threading
-import tkinter as tk
-from tkinter import ttk
 
 _root = None
 _scan_name = None
@@ -25,6 +23,7 @@ def with_scan_name(title):
 
 
 def get_root():
+    import tkinter as tk
     global _root
     if threading.current_thread() is not threading.main_thread():
         raise RuntimeError('CarDpy GUI tools must run on the main thread.')
@@ -39,6 +38,8 @@ def get_root():
 
 
 def create_window(title):
+    import tkinter as tk
+    from tkinter import ttk
     window = tk.Toplevel(master=get_root())
     window.title(with_scan_name(title))
     # Give controls a slightly larger hit target across all CardPy windows.
