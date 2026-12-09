@@ -79,7 +79,6 @@ def respiratory_sorting(original_matrix, original_bvals, original_bvecs, zoom = 
     import cv2
     import numpy                            as np                                                                                                   # Import numpy module
     from   cardpy.Data_Sorting              import sorted2stacked                                                                   # Import sorted to stacked from CarDpy
-    from   cardpy.GUI_Tools.IntERACT        import INTERACT_GUI
     from   cardpy.Data_Processing.Denoising import denoise                                                                                          #
     from   skimage.filters.rank             import entropy                                                                                          #
     from   skimage.morphology               import disk                                                                                             #
@@ -107,14 +106,15 @@ def respiratory_sorting(original_matrix, original_bvals, original_bvecs, zoom = 
     ########## ROI Cropping for Image #############################################################################################################
     Slice_Crop_Coordinates = []                                                                                                                     #
     if crop_coordinates is not None:
-        from cardpy.GUI_Tools._image_controls import crop_bounds
+        from cardpy.GUI_Tools._geometry import crop_bounds
         if len(crop_coordinates) != 4 or any(len(values) != slices for values in crop_coordinates):
             raise ValueError('Respiratory crop coordinates must contain four lists, one value per slice.')
         bounds = [crop_bounds([values[slc] for values in crop_coordinates], original_matrix.shape)
                   for slc in range(slices)]
         Slice_Crop_Coordinates = [list(values) for values in zip(*bounds)]
     elif zoom == 'ON':                                                                                                                                #
-        if IntERACT_zoom == 'ON':                                                                                                                       #
+        if IntERACT_zoom == 'ON':
+            from   cardpy.GUI_Tools.IntERACT        import INTERACT_GUI                                                                                                                       #
             [x_start, x_end, y_start, y_end] = INTERACT_GUI(temporary_matrix_stacked, organ, gui_version=gui_version)                                                            #
             Slice_Crop_Coordinates = [x_start, x_end, y_start, y_end]                                                                                   #
         if IntERACT_zoom == 'OFF':                                                                                                                  #

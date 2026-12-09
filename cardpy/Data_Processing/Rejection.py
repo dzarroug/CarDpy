@@ -58,16 +58,18 @@ def _apply_sorted_keep(matrix, keep, bvals=None, bvecs=None):
 def _heart_crop(images, bvals, organ, gui_version, crop_mode='manual', weights_dir=None):
     """Heart crop per slice as [x_start, x_end, y_start, y_end] (IntERACT format).
     manual: draw in IntERACT | auto: YOLO box, no GUI | auto_review: YOLO box prefilled in IntERACT."""
-    from cardpy.GUI_Tools.IntERACT import INTERACT_GUI
+    
     if crop_mode not in ('manual', 'auto', 'auto_review'):
         raise ValueError("rejection crop must be 'manual', 'auto', or 'auto_review'.")
     if crop_mode == 'manual':
+        from cardpy.GUI_Tools.IntERACT import INTERACT_GUI
         return INTERACT_GUI(images, organ, gui_version=gui_version)
     if crop_mode == 'auto_review' and gui_version != 'v2':
         raise ValueError("rejection crop 'auto_review' requires gui.version='v2'.")
     from cardpy.Data_Processing.Auto_Segmentation import auto_crop_box
     coordinates, _ = auto_crop_box(images, bvals, weights_dir=weights_dir)
     if crop_mode == 'auto_review':
+        from cardpy.GUI_Tools.IntERACT import INTERACT_GUI
         coordinates = INTERACT_GUI(images, organ, gui_version=gui_version, initial_coordinates=coordinates)
     return coordinates
 
@@ -93,7 +95,6 @@ def _shot_rejection(original_matrix, original_bvals, original_bvecs, NRMSE_thres
     ### Cardiac Magnetic Resonance (CMR) Group, Leland Stanford Jr University, 2022
     ########## Import Modules #####################################################################################################################
     from   cardpy.Data_Sorting       import sorted2stacked                                                          # Import sorted to stacked from CarDpy
-    from   cardpy.GUI_Tools.IntERACT import INTERACT_GUI                    #
     import numpy                     as     np                                                                                      #
     import cv2                                                                                                                      #
     from   skimage.metrics           import structural_similarity as ssim                                                           # Import strutural similarity metric from skimage module
@@ -209,6 +210,7 @@ def _shot_rejection(original_matrix, original_bvals, original_bvecs, NRMSE_thres
     if previous is not None:
         coordinates, automatic_keep, final_keep = previous
         if saved_configuration_mode == 'review':
+            from   cardpy.GUI_Tools.IntERACT import INTERACT_GUI
             coordinates = INTERACT_GUI(original_matrix_stacked, organ, gui_version=gui_version,
                                        initial_coordinates=coordinates)
             final_keep = _manual_rejection_review(

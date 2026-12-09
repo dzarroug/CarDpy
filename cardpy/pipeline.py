@@ -35,7 +35,7 @@ from cardpy.Data_Processing.cDTI                  import cDTI_recon, Endo2Epi_Gr
 from cardpy.Data_Processing.HAP                   import helix_angle_pitch
 from cardpy.Colormaps                             import cDTI_Colormaps_Generator
 from cardpy.Tools.Contours                        import Myocardial_Mask_Contour_Filler
-from cardpy.GUI_Tools.IntERCOMS_Spline            import New_GUI
+
 from cardpy.GUI_Tools._runtime                    import set_scan_name
 
 from scipy.stats           import gaussian_kde
@@ -621,13 +621,14 @@ def process(study_root, config, save=True, *, input_data=None, stop_after_dti=Fa
             }
             saved_crops = saved_segmentation.get("crop_bounds")
             if saved_crops and saved_crops[slc] is not None:
-                from cardpy.GUI_Tools._image_controls import scale_crop
+                from cardpy.GUI_Tools._geometry import scale_crop
                 bounds = scale_crop(saved_crops[slc], source_shape, m.shape[:2])
         if open_gui:
             if gui.get("segmentation_zoom", True) and bounds is None and segmentation_crop is not None:
-                from cardpy.GUI_Tools._image_controls import scale_crop
+                from cardpy.GUI_Tools._geometry import scale_crop
                 bounds = scale_crop([coordinates[slc] for coordinates in segmentation_crop],
                                     crop_shape, m.shape[:2])
+            from cardpy.GUI_Tools.IntERCOMS_Spline import New_GUI
             contour_result, bounds = New_GUI(
                 avg_diff, MD, E1, gui_version=gui_version, crop_bounds=bounds,
                 md_max=gui.get("md_max", 3.0), point_size=gui.get("point_size", 8.0),
@@ -667,7 +668,7 @@ def process(study_root, config, save=True, *, input_data=None, stop_after_dti=Fa
         low_x, low_y = input_shape[1] / m.shape[1], input_shape[0] / m.shape[0]
         low = json.loads(json.dumps(segmentation_data))
         low["image_shape"] = list(input_shape[:2])
-        from cardpy.GUI_Tools._image_controls import scale_crop
+        from cardpy.GUI_Tools._geometry import scale_crop
         low["crop_bounds"] = [scale_crop(bounds, m.shape[:2], input_shape[:2])
                               if bounds is not None else None for bounds in segmentation_bounds]
         low["voxel_spacing"] = [float(Header.get('X Resolution', 1.0)) / low_y,
