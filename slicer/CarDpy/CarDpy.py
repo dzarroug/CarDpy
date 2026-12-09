@@ -23,10 +23,10 @@ from slicer.ScriptedLoadableModule import ScriptedLoadableModule, ScriptedLoadab
 RUNNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'Resources', 'cardpy_runner.py')
 DEFAULT_DICOM_SUBPATH = '02_cDTI/SAX/cDTI_SF_b350_RL_71'   # same default as cardpy.config
 
-# name in Slicer, color table, display range
-MAPS = (('MD', 'Viridis', 0.0, 3.0),
-        ('FA', 'Viridis', 0.0, 1.0),
-        ('HA', 'ColdToHotRainbow', -90.0, 90.0))
+# map name, display range (same ranges and CarDpy colormaps as the 12_Quantitative_Results figures)
+MAPS = (('MD', 0.0, 3.0),
+        ('FA', 0.0, 1.0),
+        ('HA', -90.0, 90.0))
 
 
 class CarDpy(ScriptedLoadableModule):
@@ -80,6 +80,22 @@ class CarDpyWidget(ScriptedLoadableModuleWidget):
         self.runButton.toolTip = 'Run CarDpy. Progress appears in the log below.'
         self.runButton.connect('clicked(bool)', self.onRun)
         form.addRow(self.runButton)
+
+        self.loadButton = qt.QPushButton('Load results')
+        self.loadButton.toolTip = 'Load the maps from an earlier run in the output folder (14_Slicer_Maps).'
+        self.loadButton.connect('clicked(bool)', self.onLoad)
+        form.addRow(self.loadButton)
+
+        self.maps = {}
+        row = qt.QHBoxLayout()
+        self.mapButtons = []
+        for name, _, _ in MAPS:
+            button = qt.QPushButton(name)
+            button.enabled = False
+            button.connect('clicked(bool)', lambda checked, name=name: self.showMap(name))
+            row.addWidget(button)
+            self.mapButtons.append(button)
+        form.addRow('Show map:', row)
 
         self.log = qt.QPlainTextEdit()
         self.log.readOnly = True
@@ -146,13 +162,42 @@ class CarDpyWidget(ScriptedLoadableModuleWidget):
             slicer.util.errorDisplay('CarDpy stopped with an error. See the log in the CarDpy panel.')
             return
         self.append('\nDone. Loading maps...\n')
-        load_maps(os.path.join(self.output_dir, '14_Slicer_Maps'))
+        self.loadMaps(os.path.join(self.output_dir, '14_Slicer_Maps'))
+
+    def onLoad(self):
+        study = self.studyEdit.currentPath.strip()
+        output = self.outputEdit.currentPath.strip() or os.path.join(study, 'CarDpy_Output')
+        folder = os.path.join(output, '14_Slicer_Maps')
+        if not os.path.isfile(os.path.join(folder, 'MD.nii.gz')):
+            slicer.util.errorDisplay('No CarDpy maps found in %s' % folder)
+            return
+        self.loadMaps(folder)
+
+    def loadMaps(self, folder):
+        self.maps = load_maps(folder)
+        for button in self.mapButtons:
+            button.enabled = True
+
+    def showMap(self, name):
+        slicer.util.setSliceViewerLayers(foreground=self.maps[name], foregroundOpacity=1.0)
 
 
 # -------------------------------------------------------------------- display
-def color_id(name):
+def color_id(key):
+    """Slicer color table built from CarDpy's own colormap (cardpy.Colormaps), made once per scene."""
+    name = 'CarDpy ' + key
     node = slicer.mrmlScene.GetFirstNodeByName(name)
-    return node.GetID() if node is not None else 'vtkMRMLColorTableNodeRainbow'
+    if node is None:
+        from cardpy.Colormaps import cDTI_Colormaps_Generator
+        cmap = cDTI_Colormaps_Generator()[key]
+        node = slicer.mrmlScene.AddNewNodeByClass('vtkMRMLColorTableNode', name)
+        node.SetTypeToUser()
+        node.SetNumberOfColors(256)
+        node.SetNamesInitialised(True)
+        for i in range(256):
+            r, g, b, _ = cmap(i / 255)
+            node.SetColor(i, str(i), r, g, b, 1.0)
+    return node.GetID()
 
 
 def load_maps(folder):
@@ -161,26 +206,27 @@ def load_maps(folder):
     label = slicer.util.loadLabelVolume(os.path.join(folder, 'LV_Mask.nii.gz'), {'name': 'CarDpy LV mask'})
     outside = slicer.util.arrayFromVolume(label) == 0
 
-    first = None
-    for name, colors, low, high in MAPS:
+    nodes = {}
+    for name, low, high in MAPS:
         node = slicer.util.loadVolume(os.path.join(folder, name + '.nii.gz'), {'name': 'CarDpy ' + name})
         # Outside the LV: a value below the display range, which the threshold then hides.
         values = slicer.util.arrayFromVolume(node)
         values[outside | ~np.isfinite(values)] = low - 1
         slicer.util.arrayFromVolumeModified(node)
         display = node.GetDisplayNode()
-        display.SetAndObserveColorNodeID(color_id(colors))
+        display.SetAndObserveColorNodeID(color_id(name))
         display.AutoWindowLevelOff()
         display.SetWindowLevelMinMax(low, high)
         display.AutoThresholdOff()
         display.SetLowerThreshold(low)
         display.SetUpperThreshold(high)
         display.SetApplyThreshold(1)
-        first = first or node
+        nodes[name] = node
 
     segmentation = slicer.mrmlScene.AddNewNodeByClass('vtkMRMLSegmentationNode', 'CarDpy LV')
     slicer.modules.segmentations.logic().ImportLabelmapToSegmentationNode(label, segmentation)
     slicer.mrmlScene.RemoveNode(label)
 
     slicer.app.layoutManager().setLayout(slicer.vtkMRMLLayoutNode.SlicerLayoutOneUpRedSliceView)
-    slicer.util.setSliceViewerLayers(background=background, foreground=first, foregroundOpacity=1.0, fit=True)
+    slicer.util.setSliceViewerLayers(background=background, foreground=nodes['MD'], foregroundOpacity=1.0, fit=True)
+    return nodes
