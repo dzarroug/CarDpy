@@ -6,7 +6,7 @@ average DWI, with the LV mask as an outline.
 
 ## Install
 1. Install 3D Slicer. It needs Python 3.12 or newer. On Apple Silicon Macs, use the Apple Silicon
-   (arm64) build; it is a Preview release as of Dec 2026. On Windows and Linux, use the Stable release (5.12 or newer) from https://download.slicer.org; CarDpy has not been tested there yet. Intel Macs are not supported.
+   (arm64) build. It is a Preview release as of Dec 2026. On Windows and Linux, use the Stable release (5.12 or newer) from https://download.slicer.org. CarDpy has not been tested there yet. Intel Macs are not supported.
 2. On the CarDpy GitHub page, switch to the `dev` branch, then Code → Download ZIP. Unzip it and put
    the folder somewhere permanent, because Slicer runs CarDpy from there.
 3. Open Slicer and drag the `slicer/CarDpy` folder (the one that contains `CarDpy.py`) onto its
@@ -20,14 +20,14 @@ average DWI, with the LV mask as an outline.
    from huggingface_hub import login
    login("your token")
    ```
-   Without it, use Manual for the heart crop and segmentation.
+   Without access to weights, use Manual for the heart crop and segmentation.
 
 To update, download the ZIP again, replace the folder with the new one in the same place, and
 restart Slicer.
 
 ## Run
 1. Choose the study folder, the DICOM subfolder, and the slices (numbered from 0; empty = all).
-2. Choose the processing options and click **Run**. The log shows progress.
+2. Choose the processing options and click **Run**. The log shows the progress of the run.
 3. If a step needs you, the run pauses. Do the step, then click **Continue** (or **Finish** in the
    rejection review).
 
