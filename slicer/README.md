@@ -1,23 +1,29 @@
- # CarDpy for 3D Slicer
+# CarDpy for 3D Slicer
 
 Runs the CarDpy pipeline from a Slicer panel. Every step can run automatically, or pause so you
 can do it by hand in Slicer. When the run finishes, Slicer loads the MD, FA and HA maps over the
 average DWI, with the LV mask as an outline.
 
-## Requirements
-- 3D Slicer with Python 3.12 or newer. On Apple Silicon Macs, use the Apple Silicon (arm64)
-  build; it is a Preview release as of Dec 2026.
-- CarDpy installed in Slicer's Python. Run this in the Slicer Python console, then restart Slicer:
-  ```python
-  slicer.util.pip_install("-e /path/to/CarDpy")
-  ```
-- For the automatic heart crop and segmentation: access to the model weights (Hugging Face
-  `sash99666/cdti-lv-baseline`). They download the first time they are used.
+## Install
+1. Install 3D Slicer. It needs Python 3.12 or newer. On Apple Silicon Macs, use the Apple Silicon
+   (arm64) build; it is a Preview release as of Dec 2026. On Windows and Linux, use the Stable release (5.12 or newer) from https://download.slicer.org; CarDpy has not been tested there yet. Intel Macs are not supported.
+2. On the CarDpy GitHub page, switch to the `dev` branch, then Code → Download ZIP. Unzip it and put
+   the folder somewhere permanent, because Slicer runs CarDpy from there.
+3. Open Slicer and drag the `slicer/CarDpy` folder (the one that contains `CarDpy.py`) onto its
+   window. Choose **Add Python scripted modules to the application**, click OK, then Yes.
+4. Open Modules → Diffusion → CarDpy, choose your study folder, and click **Run**. The first time,
+   it offers to install CarDpy. Accept, and restart Slicer when it asks.
+5. For the automatic heart crop and segmentation, request access to the model weights at
+   https://huggingface.co/sash99666/cdti-lv-baseline and create an access token in your Hugging Face
+   settings. Then run this once in the Slicer Python console:
+   ```python
+   from huggingface_hub import login
+   login("your token")
+   ```
+   Without it, use Manual for the heart crop and segmentation.
 
-## Load the module
-Go to Edit → Application Settings → Modules → Additional module paths, add `slicer/CarDpy`
-(the folder that contains `CarDpy.py`), and restart Slicer. The module is under
-Modules → Diffusion → CarDpy.
+To update, download the ZIP again, replace the folder with the new one in the same place, and
+restart Slicer.
 
 ## Run
 1. Choose the study folder, the DICOM subfolder, and the slices (numbered from 0; empty = all).
