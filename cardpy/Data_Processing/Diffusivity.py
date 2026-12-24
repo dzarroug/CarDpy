@@ -52,7 +52,8 @@ def ADC_Filter(original_matrix, original_bvals=None, original_bvecs=None,
             rejected = adc >= max_diffusivity
             available = np.isfinite(image)
             all_rejected = np.all(rejected | ~available, axis=3) & np.any(available, axis=3)
-            best = np.argmin(np.where(available & ~np.isnan(adc), adc, np.inf), axis=3)
+            # Zero signal has infinite ADC; cap it so a missing shot (inf here) is never chosen instead.
+            best = np.argmin(np.where(available & ~np.isnan(adc), np.minimum(adc, np.finfo(float).max), np.inf), axis=3)
             # Unreject the best shot only where all shots were rejected.
             best_mask = np.arange(image.shape[3]) == best[..., None]
             rejected &= ~(all_rejected[..., None] & best_mask)

@@ -1,12 +1,12 @@
 """
-CarDpy Slicer module (first version: fully automatic).
+CarDpy Slicer module.
 
-Runs the CarDpy pipeline on a study folder with no CarDpy windows:
-auto heart crop (YOLO), algorithm or CNN-Reject rejection, no respiratory
-sorting, and auto segmentation (nnU-Net). CarDpy runs in a separate
-PythonSlicer process (Resources/cardpy_runner.py) so Slicer stays responsive
-and its log streams into the panel. When it finishes, the MD, FA and HA maps
-are loaded over the average DWI, with the LV mask as an outline.
+Runs the CarDpy pipeline on a study folder in a separate PythonSlicer process
+(Resources/cardpy_runner.py), so Slicer stays responsive and the log streams
+into the panel. Manual steps (heart and stomach crop, rejection review,
+contouring) are done in Slicer: the run pauses, and continues with the answer.
+When it finishes, the MD, FA and HA maps are loaded over the average DWI, with
+the LV mask as an outline.
 
 Needs CarDpy installed in Slicer's Python, e.g. in the Python console:
     slicer.util.pip_install("-e /path/to/CarDpy")
@@ -16,11 +16,13 @@ import os
 import shutil
 
 import ctk
+import numpy as np
 import qt
 import slicer
 from slicer.ScriptedLoadableModule import ScriptedLoadableModule, ScriptedLoadableModuleWidget
 
 RUNNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'Resources', 'cardpy_runner.py')
+REQUEST = 'CARDPY_REQUEST '      # same marker as cardpy_runner.py
 DEFAULT_DICOM_SUBPATH = '02_cDTI/SAX/cDTI_SF_b350_RL_71'   # same default as cardpy.config
 
 # map name, display range (same ranges and CarDpy colormaps as the 12_Quantitative_Results figures)
@@ -28,13 +30,11 @@ MAPS = (('MD', 0.0, 3.0),
         ('FA', 0.0, 1.0),
         ('HA', -90.0, 90.0))
 
-NEEDS_WINDOW = ' (needs a CarDpy window: not in Slicer yet)'
-
 def on_off(section):
     return [('OFF', {section: {'enabled': False}}), ('ON', {section: {'enabled': True}})]
 
 # Processing options, in pipeline order, following cardpy/config.py.
-# (label, [(choice, config changes, available in Slicer)], default choice)
+# (label, [(choice, config changes)], default choice)
 OPTIONS = (
     ('Data type', [('DICOM', {'data_type': 'DICOM'}),
                    ('NIfTI (study/NifTis/data.nii)', {'data_type': 'NifTis'})], 'DICOM'),
@@ -44,14 +44,16 @@ OPTIONS = (
     ('Shot rejection', [('OFF', {'rejection': {'enabled': False}}),
                         ('Algorithm', {'rejection': {'enabled': True, 'mode': 'algorithm'}}),
                         ('CNN-Reject (ML)', {'rejection': {'enabled': True, 'mode': 'ml'}}),
-                        ('Manual' + NEEDS_WINDOW, {'rejection': {'enabled': True, 'mode': 'manual'}}, False)],
+                        ('Manual', {'rejection': {'enabled': True, 'mode': 'manual'}})],
      'Algorithm'),
+    ('Review rejection', [('OFF', {'rejection': {'manual_review': False}}),
+                          ('ON', {'rejection': {'manual_review': True}})], 'OFF'),
     ('Heart crop', [('Auto (YOLO)', {'rejection': {'crop': 'auto'}}),
-                    ('Auto + review' + NEEDS_WINDOW, {'rejection': {'crop': 'auto_review'}}, False),
-                    ('Manual' + NEEDS_WINDOW, {'rejection': {'crop': 'manual'}}, False)], 'Auto (YOLO)'),
+                    ('Auto + review', {'rejection': {'crop': 'auto_review'}}),
+                    ('Manual', {'rejection': {'crop': 'manual'}})], 'Auto (YOLO)'),
     ('Respiratory sorting', [('OFF', {'respiratory': {'enabled': False}}),
                              ('ON (full image, no stomach crop)', {'respiratory': {'enabled': True, 'zoom': 'OFF'}}),
-                             ('ON (stomach crop)' + NEEDS_WINDOW, {'respiratory': {'enabled': True, 'zoom': 'ON'}}, False)],
+                             ('ON (stomach crop)', {'respiratory': {'enabled': True, 'zoom': 'ON'}})],
      'ON (full image, no stomach crop)'),
     ('Registration', [('OFF', {'registration': {'enabled': False}})] +
                      [(a, {'registration': {'enabled': True, 'algorithm': a}}) for a in ('Affine', 'Rigid', 'Translation', 'Elastic')],
@@ -71,8 +73,8 @@ OPTIONS = (
     ('Primary eigenvector (E1)', on_off('e1'), 'ON'),
     ('Tensor fit', [(f, {'dti': {'tensor_fit': f}}) for f in ('NLLS', 'WLS', 'OLS')], 'NLLS'),
     ('Segmentation', [('Auto (nnU-Net)', {'segmentation': {'mode': 'auto', 'review': False}}),
-                      ('Auto + review' + NEEDS_WINDOW, {'segmentation': {'mode': 'auto', 'review': True}}, False),
-                      ('Manual' + NEEDS_WINDOW, {'segmentation': {'mode': 'manual'}}, False)], 'Auto (nnU-Net)'),
+                      ('Auto + review', {'segmentation': {'mode': 'auto', 'review': True}}),
+                      ('Manual', {'segmentation': {'mode': 'manual'}})], 'Auto (nnU-Net)'),
     ('Contour smoothness', [(l, {'cdti': {'smoothness_level': l}}) for l in ('Native', 'Low', 'Medium', 'High', 'Extreme')], 'Low'),
     ('HAP coordinate', [('Cubic', {'cdti': {'hap_coordinate': 'cubic'}}),
                         ('Centroid radial', {'cdti': {'hap_coordinate': 'centroid_radial'}})], 'Cubic'),
@@ -107,8 +109,8 @@ class CarDpy(ScriptedLoadableModule):
         parent.categories = ['Diffusion']
         parent.contributors = ['Stanford Cardiac Magnetic Resonance Group']
         parent.helpText = ('Cardiac diffusion tensor imaging (cDTI) processing with CarDpy. '
-                           'This version runs fully automatically: auto heart crop, shot rejection, '
-                           'and auto LV segmentation, then loads the MD, FA and HA maps.')
+                           'Every step can run automatically, or pause for you to crop, review rejection, '
+                           'or contour in Slicer. The MD, FA and HA maps are then loaded.')
         parent.acknowledgementText = 'CarDpy: Cardiac Diffusion in Python (cardpy-cmr).'
 
 
@@ -119,7 +121,7 @@ class CarDpyWidget(ScriptedLoadableModuleWidget):
         self.output_dir = None
 
         box = ctk.ctkCollapsibleButton()
-        box.text = 'Run CarDpy (automatic)'
+        box.text = 'Run CarDpy'
         self.layout.addWidget(box)
         form = qt.QFormLayout(box)
 
@@ -149,10 +151,8 @@ class CarDpyWidget(ScriptedLoadableModuleWidget):
         self.combos = []
         for label, choices, default in OPTIONS:
             combo = qt.QComboBox()
-            for i, choice in enumerate(choices):
+            for choice in choices:
                 combo.addItem(choice[0])
-                if len(choice) > 2 and not choice[2]:
-                    combo.model().item(i).setEnabled(False)
             combo.setCurrentIndex([c[0] for c in choices].index(default))
             stepsForm.addRow(label + ':', combo)
             self.combos.append((combo, choices))
@@ -196,6 +196,28 @@ class CarDpyWidget(ScriptedLoadableModuleWidget):
             self.mapButtons.append(button)
         form.addRow('Show map:', row)
 
+        # Shown only while CarDpy waits for a crop (see showCrop).
+        self.cropPanel = ctk.ctkCollapsibleButton()
+        self.cropPanel.text = 'Your input is needed'
+        self.layout.addWidget(self.cropPanel)
+        cropForm = qt.QFormLayout(self.cropPanel)
+        self.cropLabel = qt.QLabel()
+        self.cropLabel.wordWrap = True
+        cropForm.addRow(self.cropLabel)
+        row = qt.QHBoxLayout()
+        cancel = qt.QPushButton('Cancel run')
+        cancel.connect('clicked(bool)', self.onCropCancel)
+        row.addWidget(cancel)
+        proceed = qt.QPushButton('Continue')
+        proceed.connect('clicked(bool)', self.onCropContinue)
+        row.addWidget(proceed)
+        cropForm.addRow(row)
+        self.cropPanel.hide()
+        self.cropNodes = []        # [image, box for slice 1, box for slice 2, ...]
+
+        from CarDpyLib.Contour import ContourPanel
+        self.contourPanel = ContourPanel(self.layout)
+
         self.log = qt.QPlainTextEdit()
         self.log.readOnly = True
         self.log.minimumHeight = 250
@@ -218,10 +240,7 @@ class CarDpyWidget(ScriptedLoadableModuleWidget):
             'output': {'directory': self.output_dir},
         }
         for combo, choices in self.combos:
-            choice = choices[combo.currentIndex]
-            if len(choice) > 2 and not choice[2]:
-                raise RuntimeError('"%s" is not available in Slicer yet.' % choice[0].replace(NEEDS_WINDOW, ''))
-            merge(settings, choice[1])
+            merge(settings, choices[combo.currentIndex][1])
         for spin, section, key, decimals in self.numbers:
             settings.setdefault(section, {})[key] = int(spin.value) if decimals == 0 else float(spin.value)
         return settings
@@ -236,9 +255,6 @@ class CarDpyWidget(ScriptedLoadableModuleWidget):
         except ValueError:
             slicer.util.errorDisplay('Slices must be numbers, e.g. "3, 5, 7", or empty for all slices.')
             return
-        except RuntimeError as error:
-            slicer.util.errorDisplay(str(error))
-            return
         os.makedirs(self.output_dir, exist_ok=True)
         settings_path = os.path.join(self.output_dir, 'slicer_settings.json')
         with open(settings_path, 'w') as f:
@@ -246,6 +262,8 @@ class CarDpyWidget(ScriptedLoadableModuleWidget):
 
         python = shutil.which('PythonSlicer') or os.path.join(slicer.app.slicerHome, 'bin', 'PythonSlicer')
         self.log.clear()
+        self.pending = b''
+        self.cancelled = False
         self.append('Running CarDpy on %s\nOutput: %s\n' % (study, self.output_dir))
         self.process = qt.QProcess()
         self.process.setProcessChannelMode(qt.QProcess.MergedChannels)
@@ -260,10 +278,95 @@ class CarDpyWidget(ScriptedLoadableModuleWidget):
         self.log.moveCursor(qt.QTextCursor.End)
 
     def onOutput(self):
-        self.append(self.process.readAllStandardOutput().data().decode('utf-8', 'replace'))
+        # Whole lines only, so a request is never read half-written.
+        *lines, self.pending = (self.pending + self.process.readAllStandardOutput().data()).split(b'\n')
+        for line in lines:
+            line = line.decode('utf-8', 'replace')
+            if line.startswith(REQUEST):
+                request = json.loads(line[len(REQUEST):])
+                qt.QTimer.singleShot(0, lambda: self.onRequest(request))     # after this output is handled
+            else:
+                self.append(line + '\n')
+
+    def onRequest(self, request):
+        try:
+            {'crop': self.showCrop, 'review': self.showReview, 'contour': self.showContour}[request['type']](request)
+        except Exception:
+            self.process.kill()        # otherwise CarDpy would wait forever
+            raise
+
+    # --------------------------------------------------------------- crop
+    def showCrop(self, request):
+        organ, boxes = request['organ'].lower(), request['boxes']
+        self.append('Waiting for the %s crop...\n' % organ)
+        self.cropLabel.text = ('Drag the box handles so the box fits the %s%s, then click Continue.'
+                               % (organ, ' on every slice (%d slices: scroll the slice view)' % len(boxes)
+                                  if len(boxes) > 1 else ''))
+        self.cropPanel.show()
+        self.hideOutline()
+        image = slicer.util.loadVolume(request['image'], {'name': 'CarDpy %s crop' % organ, 'show': False})
+        self.cropNodes = [image] + [add_box('%s slice %d' % (request['organ'], i + 1), box, i)
+                                    for i, box in enumerate(boxes)]
+        layout = slicer.app.layoutManager()
+        layout.setLayout(slicer.vtkMRMLLayoutNode.SlicerLayoutOneUpRedSliceView)
+        red = layout.sliceWidget('Red')
+        red.mrmlSliceNode().SetOrientationToAxial()
+        slicer.util.setSliceViewerLayers(background=image, foreground=None, label=None, fit=True)
+        red.sliceLogic().SetSliceOffset(0)      # slice 1
+
+    def answer(self, answer):
+        self.process.write((json.dumps(answer) + '\n').encode())
+
+    def answerCrop(self, answer):
+        self.answer(answer)
+        self.clearCrop()
+
+    def clearCrop(self):
+        self.cropPanel.hide()
+        for node in self.cropNodes:
+            slicer.mrmlScene.RemoveNode(node)
+        self.cropNodes = []
+
+    def hideOutline(self):
+        # Crop and contour images are in pixel units, so an earlier run's LV outline would not line up.
+        for node in slicer.util.getNodesByClass('vtkMRMLSegmentationNode'):
+            if node.GetName().startswith('CarDpy LV') and node.GetDisplayNode():
+                node.GetDisplayNode().SetVisibility(False)
+
+    def showContour(self, request):
+        self.append('Waiting for the contours...\n')
+        self.hideOutline()
+        self.contourPanel.start(request, color_id, self.onContour)
+
+    def onContour(self, answer):
+        self.cancelled = 'cancelled' in answer
+        self.answer(answer)
+
+    def showReview(self, request):
+        from CarDpyLib.Review import Review
+        self.append('Waiting for the rejection review...\n')
+        review = Review(np.load(request['images']), request['automatic'], request['keep'],
+                        request['bvals'], request['boxes'])
+        keep = review.run()
+        review.dialog.deleteLater()
+        self.cancelled = keep is None
+        self.answer({'cancelled': True} if keep is None else {'keep': keep})
+
+    def onCropContinue(self, checked=False):
+        self.answerCrop({'boxes': [read_box(node) for node in self.cropNodes[1:]]})
+
+    def onCropCancel(self, checked=False):
+        self.cancelled = True
+        self.answerCrop({'cancelled': True})
 
     def onFinished(self, exit_code, exit_status=None):
+        self.append(self.pending.decode('utf-8', 'replace'))
+        self.pending = b''
+        self.clearCrop()
+        self.contourPanel.clear()
         self.runButton.enabled = True
+        if self.cancelled:
+            return
         if exit_code != 0:
             self.append('\nCarDpy stopped with an error (see above).\n')
             slicer.util.errorDisplay('CarDpy stopped with an error. See the log in the CarDpy panel.')
@@ -287,6 +390,27 @@ class CarDpyWidget(ScriptedLoadableModuleWidget):
 
     def showMap(self, name):
         slicer.util.setSliceViewerLayers(foreground=self.maps[name], foregroundOpacity=1.0)
+
+
+# ---------------------------------------------------------------------- crop
+# The runner saves the crop image with 1 mm voxels: column = -R, row = -A, slice = S.
+# A box is [x_start, x_end, y_start, y_end] in pixels (x = column, ends exclusive).
+def add_box(name, box, slc):
+    x0, x1, y0, y1 = box
+    roi = slicer.mrmlScene.AddNewNodeByClass('vtkMRMLMarkupsROINode', name)
+    roi.CreateDefaultDisplayNodes()
+    roi.SetCenter(0.5 - (x0 + x1) / 2, 0.5 - (y0 + y1) / 2, slc)
+    roi.SetSize(x1 - x0, y1 - y0, 0.9)      # thinner than a slice: shown on its own slice only
+    return roi
+
+
+def read_box(roi):
+    center, size = [0.0] * 3, [0.0] * 3
+    roi.GetCenterWorld(center)
+    roi.GetSizeWorld(size)
+    x, y = 0.5 - center[0], 0.5 - center[1]
+    # Rounded so that an untouched box comes back exactly; the runner snaps to whole pixels.
+    return [round(v, 3) for v in (x - size[0] / 2, x + size[0] / 2, y - size[1] / 2, y + size[1] / 2)]
 
 
 # -------------------------------------------------------------------- display
