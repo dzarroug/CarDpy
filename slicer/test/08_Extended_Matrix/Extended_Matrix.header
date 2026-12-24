@@ -1,0 +1,18 @@
+Manufacturer:          Siemens Healthineers
+Scanner Model:         MAGNETOM Cima.X
+Magnet Strength:       3 T
+Image Type:            Magnitude
+Patient ID:            V001
+Patient Age:           29
+Patient Sex:           M
+Body Part Examined:    HEART
+Echo Time:             60.0 ms
+Repetition Time:       100 ms
+Trigger Time:          295.0 ms
+Phase Encode Polarity: Positive
+Partial Fourier:       6/8
+X Resolution: 1.0 mm
+Y Resolution: 1.0 mm
+Z Resolution: 8 mm
+Scanner Orientation: +LPH
+Echo Train Length: 47

@@ -1,0 +1,107 @@
+{
+  "data_type": "DICOM",
+  "dicom_reader_info": "ON",
+  "operation_type": "Magnitude",
+  "dicom_subpath": "02_cDTI/SAX/trap_2x2x8_b400_24_MR",
+  "slice_index": [
+    0
+  ],
+  "missing_shots": {
+    "policy": "error"
+  },
+  "shot_replacement": {
+    "method": "none",
+    "seed": null,
+    "all_rejected": "first_valid"
+  },
+  "gui": {
+    "saved_configuration_mode": "off",
+    "point_size": 8.0,
+    "version": "v2",
+    "segmentation_saved_configuration_mode": null,
+    "segmentation_review": false,
+    "reuse_existing_segmentation": false,
+    "segmentation_zoom": true,
+    "md_max": 3.0
+  },
+  "segmentation": {
+    "mode": "auto",
+    "review": false,
+    "weights_dir": null,
+    "use_model_mask": true
+  },
+  "gibbs": {
+    "enabled": true
+  },
+  "rejection": {
+    "enabled": true,
+    "mode": "algorithm",
+    "manual_review": false,
+    "ml_model_path": null,
+    "ml_threshold": null,
+    "crop": "auto",
+    "nrmse_threshold": 0.75,
+    "nssim_threshold": 0.75,
+    "zoom": "ON",
+    "interact_zoom": "ON",
+    "organ": "Heart"
+  },
+  "respiratory": {
+    "enabled": false,
+    "zoom": "ON",
+    "interact_zoom": "ON",
+    "organ": "Stomach"
+  },
+  "registration": {
+    "enabled": true,
+    "algorithm": "Affine",
+    "mode": "2D",
+    "temporary_denoising": "OFF"
+  },
+  "adc_filter": {
+    "enabled": true
+  },
+  "averaging": {
+    "enabled": true
+  },
+  "denoising": {
+    "enabled": true,
+    "number_of_coils": 20,
+    "algorithm": "LocalPCA"
+  },
+  "interpolation": {
+    "enabled": true
+  },
+  "extended_matrix": {
+    "enabled": true
+  },
+  "e1": {
+    "enabled": true
+  },
+  "dti": {
+    "tensor_fit": "NLLS",
+    "b0_threshold": 0
+  },
+  "cdti": {
+    "num_interp_points": 200,
+    "smoothness_level": "Low",
+    "hap_coordinate": "cubic",
+    "helix_angle_filter": {
+      "linear_outlier_stdev": 1,
+      "spatial_wall_depth_factor": 0.25,
+      "spatial_kernel_size": 5
+    }
+  },
+  "uncertainty": {
+    "enabled": false,
+    "iterations": 400,
+    "n_jobs": 4,
+    "seed": 0,
+    "desired_averages": null,
+    "keep_images": false
+  },
+  "output": {
+    "directory": "/Users/dahniazarroug/Documents/GitHub/CarDpy/slicer/test",
+    "save_diagnostics": true
+  }
+}

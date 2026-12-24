@@ -1,0 +1,2 @@
+Heart crop coordinates (per slice)
+Slice 1: x_start=34, x_end=84, y_start=37, y_end=87

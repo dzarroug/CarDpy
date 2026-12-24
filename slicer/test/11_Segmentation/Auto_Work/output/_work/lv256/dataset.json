@@ -1,0 +1,12 @@
+{
+    "channel_names": {
+        "0": "noNorm",
+        "1": "noNorm"
+    },
+    "labels": {
+        "background": 0,
+        "LV": 1
+    },
+    "numTraining": 449,
+    "file_ending": ".nii.gz"
+}

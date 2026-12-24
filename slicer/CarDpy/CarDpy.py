@@ -28,6 +28,77 @@ MAPS = (('MD', 0.0, 3.0),
         ('FA', 0.0, 1.0),
         ('HA', -90.0, 90.0))
 
+NEEDS_WINDOW = ' (needs a CarDpy window: not in Slicer yet)'
+
+def on_off(section):
+    return [('OFF', {section: {'enabled': False}}), ('ON', {section: {'enabled': True}})]
+
+# Processing options, in pipeline order, following cardpy/config.py.
+# (label, [(choice, config changes, available in Slicer)], default choice)
+OPTIONS = (
+    ('Data type', [('DICOM', {'data_type': 'DICOM'}),
+                   ('NIfTI (study/NifTis/data.nii)', {'data_type': 'NifTis'})], 'DICOM'),
+    ('Operation type', [('Magnitude', {'operation_type': 'Magnitude'}),
+                        ('Complex', {'operation_type': 'Complex'})], 'Magnitude'),
+    ('Gibbs ringing removal', on_off('gibbs'), 'ON'),
+    ('Shot rejection', [('OFF', {'rejection': {'enabled': False}}),
+                        ('Algorithm', {'rejection': {'enabled': True, 'mode': 'algorithm'}}),
+                        ('CNN-Reject (ML)', {'rejection': {'enabled': True, 'mode': 'ml'}}),
+                        ('Manual' + NEEDS_WINDOW, {'rejection': {'enabled': True, 'mode': 'manual'}}, False)],
+     'Algorithm'),
+    ('Heart crop', [('Auto (YOLO)', {'rejection': {'crop': 'auto'}}),
+                    ('Auto + review' + NEEDS_WINDOW, {'rejection': {'crop': 'auto_review'}}, False),
+                    ('Manual' + NEEDS_WINDOW, {'rejection': {'crop': 'manual'}}, False)], 'Auto (YOLO)'),
+    ('Respiratory sorting', [('OFF', {'respiratory': {'enabled': False}}),
+                             ('ON (full image, no stomach crop)', {'respiratory': {'enabled': True, 'zoom': 'OFF'}}),
+                             ('ON (stomach crop)' + NEEDS_WINDOW, {'respiratory': {'enabled': True, 'zoom': 'ON'}}, False)],
+     'ON (full image, no stomach crop)'),
+    ('Registration', [('OFF', {'registration': {'enabled': False}})] +
+                     [(a, {'registration': {'enabled': True, 'algorithm': a}}) for a in ('Affine', 'Rigid', 'Translation', 'Elastic')],
+     'Affine'),
+    ('Registration mode', [('2D', {'registration': {'mode': '2D'}}),
+                           ('3D (Rigid only)', {'registration': {'mode': '3D'}})], '2D'),
+    ('Temporary denoising for registration', [('OFF', {'registration': {'temporary_denoising': 'OFF'}}),
+                                              ('ON', {'registration': {'temporary_denoising': 'ON'}})], 'OFF'),
+    ('ADC filter', on_off('adc_filter'), 'ON'),
+    ('Averaging', on_off('averaging'), 'ON'),
+    ('Denoising', [('OFF', {'denoising': {'enabled': False}}),
+                   ('Local PCA', {'denoising': {'enabled': True, 'algorithm': 'LocalPCA'}}),
+                   ('Non-Local Means', {'denoising': {'enabled': True, 'algorithm': 'NLMeans'}}),
+                   ('Patch2Self', {'denoising': {'enabled': True, 'algorithm': 'Patch2Self'}})], 'Local PCA'),
+    ('Interpolation', on_off('interpolation'), 'ON'),
+    ('Extended matrix', on_off('extended_matrix'), 'ON'),
+    ('Primary eigenvector (E1)', on_off('e1'), 'ON'),
+    ('Tensor fit', [(f, {'dti': {'tensor_fit': f}}) for f in ('NLLS', 'WLS', 'OLS')], 'NLLS'),
+    ('Segmentation', [('Auto (nnU-Net)', {'segmentation': {'mode': 'auto', 'review': False}}),
+                      ('Auto + review' + NEEDS_WINDOW, {'segmentation': {'mode': 'auto', 'review': True}}, False),
+                      ('Manual' + NEEDS_WINDOW, {'segmentation': {'mode': 'manual'}}, False)], 'Auto (nnU-Net)'),
+    ('Contour smoothness', [(l, {'cdti': {'smoothness_level': l}}) for l in ('Native', 'Low', 'Medium', 'High', 'Extreme')], 'Low'),
+    ('HAP coordinate', [('Cubic', {'cdti': {'hap_coordinate': 'cubic'}}),
+                        ('Centroid radial', {'cdti': {'hap_coordinate': 'centroid_radial'}})], 'Cubic'),
+    ('Missing shots', [(p.capitalize(), {'missing_shots': {'policy': p}}) for p in ('error', 'reject', 'replace')], 'Error'),
+    ('Shot replacement', [(m.replace('_', ' ').capitalize(), {'shot_replacement': {'method': m}})
+                          for m in ('none', 'random_valid', 'first_valid', 'mean_valid')], 'None'),
+    ('Uncertainty (bootstrap)', on_off('uncertainty'), 'OFF'),
+)
+
+# (label, config section, key, default, minimum, maximum, step, decimals)
+NUMBERS = (
+    ('NRMSE threshold', 'rejection', 'nrmse_threshold', 0.75, 0.0, 5.0, 0.05, 2),
+    ('NSSIM threshold', 'rejection', 'nssim_threshold', 0.75, 0.0, 5.0, 0.05, 2),
+    ('Number of coils (denoising)', 'denoising', 'number_of_coils', 20, 1, 128, 1, 0),
+    ('Uncertainty iterations', 'uncertainty', 'iterations', 400, 10, 5000, 10, 0),
+)
+
+
+def merge(base, changes):
+    for key, value in changes.items():
+        if isinstance(value, dict) and isinstance(base.get(key), dict):
+            merge(base[key], value)
+        else:
+            base[key] = value
+    return base
+
 
 class CarDpy(ScriptedLoadableModule):
     def __init__(self, parent):
@@ -66,15 +137,43 @@ class CarDpyWidget(ScriptedLoadableModuleWidget):
         self.slicesEdit.toolTip = 'Zero-based slice indices, as in config["slice_index"]. Empty = all slices.'
         form.addRow('Slices:', self.slicesEdit)
 
-        self.rejectionCombo = qt.QComboBox()
-        self.rejectionCombo.addItem('Algorithm', 'algorithm')
-        self.rejectionCombo.addItem('CNN-Reject (ML)', 'ml')
-        form.addRow('Shot rejection:', self.rejectionCombo)
-
         self.outputEdit = ctk.ctkPathLineEdit()
         self.outputEdit.filters = ctk.ctkPathLineEdit.Dirs
         self.outputEdit.toolTip = 'Leave empty to use <study folder>/CarDpy_Output.'
         form.addRow('Output folder:', self.outputEdit)
+
+        steps = ctk.ctkCollapsibleButton()
+        steps.text = 'Processing options'
+        self.layout.addWidget(steps)
+        stepsForm = qt.QFormLayout(steps)
+        self.combos = []
+        for label, choices, default in OPTIONS:
+            combo = qt.QComboBox()
+            for i, choice in enumerate(choices):
+                combo.addItem(choice[0])
+                if len(choice) > 2 and not choice[2]:
+                    combo.model().item(i).setEnabled(False)
+            combo.setCurrentIndex([c[0] for c in choices].index(default))
+            stepsForm.addRow(label + ':', combo)
+            self.combos.append((combo, choices))
+
+        advanced = ctk.ctkCollapsibleButton()
+        advanced.text = 'Advanced'
+        advanced.collapsed = True
+        self.layout.addWidget(advanced)
+        advancedForm = qt.QFormLayout(advanced)
+        self.numbers = []
+        for label, section, key, default, low, high, step, decimals in NUMBERS:
+            spin = qt.QDoubleSpinBox()
+            spin.decimals, spin.minimum, spin.maximum, spin.singleStep = decimals, low, high, step
+            spin.value = default
+            advancedForm.addRow(label + ':', spin)
+            self.numbers.append((spin, section, key, decimals))
+
+        run = ctk.ctkCollapsibleButton()
+        run.text = 'Run and view'
+        self.layout.addWidget(run)
+        form = qt.QFormLayout(run)
 
         self.runButton = qt.QPushButton('Run')
         self.runButton.toolTip = 'Run CarDpy. Progress appears in the log below.'
@@ -111,16 +210,21 @@ class CarDpyWidget(ScriptedLoadableModuleWidget):
         text = self.slicesEdit.text.strip()
         slices = None if text.lower() in ('', 'all') else [int(s) for s in text.replace(',', ' ').split()]
         self.output_dir = self.outputEdit.currentPath.strip() or os.path.join(study, 'CarDpy_Output')
-        return {
-            'data_type': 'DICOM',
+        settings = {
             'dicom_subpath': self.dicomEdit.text.strip(),
             'slice_index': slices,
             'gui': {'saved_configuration_mode': 'off', 'segmentation_review': False},
-            'rejection': {'mode': self.rejectionCombo.currentData, 'crop': 'auto', 'manual_review': False},
-            'respiratory': {'enabled': False},     # its stomach crop needs a window
-            'segmentation': {'mode': 'auto', 'review': False},
+            'rejection': {'manual_review': False},
             'output': {'directory': self.output_dir},
         }
+        for combo, choices in self.combos:
+            choice = choices[combo.currentIndex]
+            if len(choice) > 2 and not choice[2]:
+                raise RuntimeError('"%s" is not available in Slicer yet.' % choice[0].replace(NEEDS_WINDOW, ''))
+            merge(settings, choice[1])
+        for spin, section, key, decimals in self.numbers:
+            settings.setdefault(section, {})[key] = int(spin.value) if decimals == 0 else float(spin.value)
+        return settings
 
     def onRun(self):
         study = self.studyEdit.currentPath.strip()
@@ -131,6 +235,9 @@ class CarDpyWidget(ScriptedLoadableModuleWidget):
             settings = self.settings(study)
         except ValueError:
             slicer.util.errorDisplay('Slices must be numbers, e.g. "3, 5, 7", or empty for all slices.')
+            return
+        except RuntimeError as error:
+            slicer.util.errorDisplay(str(error))
             return
         os.makedirs(self.output_dir, exist_ok=True)
         settings_path = os.path.join(self.output_dir, 'slicer_settings.json')
@@ -184,19 +291,19 @@ class CarDpyWidget(ScriptedLoadableModuleWidget):
 
 # -------------------------------------------------------------------- display
 def color_id(key):
-    """Slicer color table built from CarDpy's own colormap (cardpy.Colormaps), made once per scene."""
-    name = 'CarDpy ' + key
+    """Slicer color table from CarDpy's own colormap (cardpy.Colormaps), loaded once per scene.
+    Written as a Slicer color table file (index name R G B A, 0-255) and loaded like a built-in table."""
+    name = 'CarDpy_' + key
     node = slicer.mrmlScene.GetFirstNodeByName(name)
     if node is None:
         from cardpy.Colormaps import cDTI_Colormaps_Generator
         cmap = cDTI_Colormaps_Generator()[key]
-        node = slicer.mrmlScene.AddNewNodeByClass('vtkMRMLColorTableNode', name)
-        node.SetTypeToUser()
-        node.SetNumberOfColors(256)
-        node.SetNamesInitialised(True)
-        for i in range(256):
-            r, g, b, _ = cmap(i / 255)
-            node.SetColor(i, str(i), r, g, b, 1.0)
+        path = os.path.join(slicer.app.temporaryPath, name + '.txt')
+        with open(path, 'w') as f:
+            for i in range(256):
+                r, g, b, _ = (int(round(255 * c)) for c in cmap(i / 255))
+                f.write('%d %d %d %d %d 255\n' % (i, i, r, g, b))
+        node = slicer.util.loadColorTable(path)
     return node.GetID()
 
 
@@ -226,6 +333,10 @@ def load_maps(folder):
     segmentation = slicer.mrmlScene.AddNewNodeByClass('vtkMRMLSegmentationNode', 'CarDpy LV')
     slicer.modules.segmentations.logic().ImportLabelmapToSegmentationNode(label, segmentation)
     slicer.mrmlScene.RemoveNode(label)
+    segmentation.CreateDefaultDisplayNodes()
+    outline = segmentation.GetDisplayNode()
+    outline.SetVisibility2DFill(False)        # outline only, so the maps stay visible
+    outline.SetSliceIntersectionThickness(2)
 
     slicer.app.layoutManager().setLayout(slicer.vtkMRMLLayoutNode.SlicerLayoutOneUpRedSliceView)
     slicer.util.setSliceViewerLayers(background=background, foreground=nodes['MD'], foregroundOpacity=1.0, fit=True)

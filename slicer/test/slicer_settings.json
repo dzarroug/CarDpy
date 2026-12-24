@@ -1,0 +1,26 @@
+{
+  "data_type": "DICOM",
+  "dicom_subpath": "02_cDTI/SAX/trap_2x2x8_b400_24_MR",
+  "slice_index": [
+    0
+  ],
+  "gui": {
+    "saved_configuration_mode": "off",
+    "segmentation_review": false
+  },
+  "rejection": {
+    "mode": "algorithm",
+    "crop": "auto",
+    "manual_review": false
+  },
+  "respiratory": {
+    "enabled": false
+  },
+  "segmentation": {
+    "mode": "auto",
+    "review": false
+  },
+  "output": {
+    "directory": "/Users/dahniazarroug/Documents/GitHub/CarDpy/slicer/test"
+  }
+}

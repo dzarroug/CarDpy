@@ -1,0 +1,22 @@
+Rejection statistics
+Acceptance rate = %% of averages kept for each slice/direction.
+Rejected average indices are 0-based within each slice/direction.
+
+Slice 1, Direction 1: 100.0% accepted | 0 rejected (indices: none)
+Slice 1, Direction 2: 100.0% accepted | 0 rejected (indices: none)
+Slice 1, Direction 3: 100.0% accepted | 0 rejected (indices: none)
+Slice 1, Direction 4: 100.0% accepted | 0 rejected (indices: none)
+Slice 1, Direction 5: 83.3% accepted | 1 rejected (indices: 5)
+Slice 1, Direction 6: 100.0% accepted | 0 rejected (indices: none)
+Slice 1, Direction 7: 100.0% accepted | 0 rejected (indices: none)
+Slice 1, Direction 8: 100.0% accepted | 0 rejected (indices: none)
+Slice 1, Direction 9: 100.0% accepted | 0 rejected (indices: none)
+Slice 1, Direction 10: 100.0% accepted | 0 rejected (indices: none)
+Slice 1, Direction 11: 100.0% accepted | 0 rejected (indices: none)
+Slice 1, Direction 12: 100.0% accepted | 0 rejected (indices: none)
+Slice 1, Direction 13: 100.0% accepted | 0 rejected (indices: none)
+
+--- Summary ---
+Total averages rejected: 1
+Total averages examined: 78
+Overall mean acceptance rate: 98.7%
