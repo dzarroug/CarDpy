@@ -8,12 +8,14 @@ contouring) are done in Slicer: the run pauses, and continues with the answer.
 When it finishes, the MD, FA and HA maps are loaded over the average DWI, with
 the LV mask as an outline.
 
-Needs CarDpy installed in Slicer's Python, e.g. in the Python console:
-    slicer.util.pip_install("-e /path/to/CarDpy")
+If CarDpy is not installed in Slicer's Python yet, the first Run offers to install
+it from the downloaded CarDpy folder that this module is in.
 """
+import importlib.util
 import json
 import os
 import shutil
+import sys
 
 import ctk
 import numpy as np
@@ -22,6 +24,7 @@ import slicer
 from slicer.ScriptedLoadableModule import ScriptedLoadableModule, ScriptedLoadableModuleWidget
 
 RUNNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'Resources', 'cardpy_runner.py')
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # the CarDpy folder
 REQUEST = 'CARDPY_REQUEST '      # same marker as cardpy_runner.py
 DEFAULT_DICOM_SUBPATH = '02_cDTI/SAX/cDTI_SF_b350_RL_71'   # same default as cardpy.config
 
@@ -100,6 +103,36 @@ def merge(base, changes):
         else:
             base[key] = value
     return base
+
+
+def cardpy_installed():
+    spec = importlib.util.find_spec('cardpy')
+    # _geometry.py: older CarDpy releases do not have it and cannot run in Slicer.
+    return spec is not None and any(os.path.isfile(os.path.join(folder, 'GUI_Tools', '_geometry.py'))
+                                    for folder in spec.submodule_search_locations or [])
+
+
+def install_cardpy():
+    """Install CarDpy from the folder this module is in. True if it was already installed."""
+    if cardpy_installed():
+        return True
+    if sys.version_info < (3, 12):
+        slicer.util.errorDisplay('CarDpy needs a newer Slicer, with Python 3.12 or later (this one has %d.%d).'
+                                 % sys.version_info[:2])
+    elif not os.path.isfile(os.path.join(REPO, 'pyproject.toml')):
+        slicer.util.errorDisplay('CarDpy is not installed, and this module is not inside the CarDpy folder. '
+                                 'Download the whole CarDpy folder and add slicer/CarDpy from there.')
+    elif slicer.util.confirmOkCancelDisplay(
+            'CarDpy needs to be installed in Slicer once. This downloads several large packages and can '
+            'take a while.\n\nIt will run from this folder, so keep it where it is:\n%s' % REPO):
+        try:
+            slicer.util.pip_install(['-e', REPO])
+        except Exception as error:
+            slicer.util.errorDisplay('CarDpy could not be installed. See the Python console for details.\n\n%s' % error)
+            return False
+        if slicer.util.confirmYesNoDisplay('CarDpy is installed. Restart Slicer now to use it?'):
+            slicer.util.restart()
+    return False
 
 
 class CarDpy(ScriptedLoadableModule):
@@ -246,6 +279,8 @@ class CarDpyWidget(ScriptedLoadableModuleWidget):
         return settings
 
     def onRun(self):
+        if not install_cardpy():
+            return
         study = self.studyEdit.currentPath.strip()
         if not os.path.isdir(study):
             slicer.util.errorDisplay('Choose a study folder first.')
@@ -375,6 +410,8 @@ class CarDpyWidget(ScriptedLoadableModuleWidget):
         self.loadMaps(os.path.join(self.output_dir, '14_Slicer_Maps'))
 
     def onLoad(self):
+        if not install_cardpy():
+            return
         study = self.studyEdit.currentPath.strip()
         output = self.outputEdit.currentPath.strip() or os.path.join(study, 'CarDpy_Output')
         folder = os.path.join(output, '14_Slicer_Maps')
